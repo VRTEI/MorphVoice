@@ -1,0 +1,53 @@
+name: Build MorphVoice (Windows VST3)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Найти проект
+        id: find
+        shell: pwsh
+        run: |
+          $cm = Get-ChildItem -Path . -Recurse -Filter CMakeLists.txt -File |
+                Where-Object { $_.FullName -notmatch '[\\/](build|_deps|dist|\.git)[\\/]' } |
+                Sort-Object { $_.FullName.Length } | Select-Object -First 1
+          if (-not $cm) { Write-Error "CMakeLists.txt не найден. Загрузите ВСЕ файлы проекта в репозиторий."; exit 1 }
+          Write-Host "Проект: $($cm.DirectoryName)"
+          "src=$($cm.DirectoryName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Настройка (CMake)
+        shell: pwsh
+        run: cmake -S "${{ steps.find.outputs.src }}" -B C:\b
+
+      - name: Сборка
+        shell: pwsh
+        run: cmake --build C:\b --config Release --parallel
+
+      - name: Собрать результат
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $v = Get-ChildItem -Path C:\b -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
+          if (-not $v) { Write-Error "Файл .vst3 не найден после сборки"; exit 1 }
+          Write-Host "Найден: $($v.FullName)"
+          Copy-Item -Recurse -Force $v.FullName dist\
+
+      - name: Загрузить готовый плагин
+        uses: actions/upload-artifact@v4
+        with:
+          name: MorphVoice-VST3-Windows
+          path: dist
+          if-no-files-found: error
